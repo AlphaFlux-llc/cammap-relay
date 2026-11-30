@@ -1,0 +1,64 @@
+cammap-relay smoke test, run against the deployed service
+When: 2026-11-30, about 2:40 PM EST (19:40 UTC)
+Where: https://alphaflux.net/cammap-relay (Dokploy app cammap-relay, commit 25869ac)
+How: curl from this workstation. Room codes and secrets are redacted;
+the room id is truncated or replaced. The test JPEG is a generated
+64x48 image, 1006 bytes, encoded locally with Go image/jpeg.
+
+### 1. Create a room
+room_id: otnODu4i... | code: ****** | secret: ******** | expires_at: 2026-11-30T19:44:43Z
+expiry is about 5 minutes out: 2026-11-30T19:44:43Z (now: 2026-11-30T19:39:44Z)
+
+### 2. Open the desktop events stream in the background (secret header)
+stream open, pid 59551
+
+### 3. Phone joins with the code
+{"expires_at":"2026-11-30T19:44:43Z","photos":0,"room_id":"ROOM_ID"}
+
+HTTP 200
+
+### 4. Phone joins by code alone (fallback)
+{"expires_at":"2026-11-30T19:44:43Z","photos":0,"room_id":"ROOM_ID"}
+
+HTTP 200
+
+### 5. Phone posts a real JPEG (1006 bytes)
+{"index":0,"photos":1,"size":1006}
+
+HTTP 201
+
+### 6. What the desktop stream received
+events seen: ['ready', 'photo']
+photo event: index=0 size field=1006 decoded bytes=1006 original bytes=1006 identical=True
+
+### 7. Wrong code is refused
+POST photo with wrong code: HTTP 403
+Events with wrong secret: HTTP 403
+
+### 8. A photo over 1 MB is refused
+big.jpg bytes: 1048680
+POST 1 MB+ photo: HTTP 413
+
+### 9. Desktop closes the room (DELETE with secret)
+DELETE room: HTTP 204
+stream received the closed event
+
+### 10. After the room dies, everything 404s
+join by id+code: HTTP 404
+join by code alone: HTTP 404
+events: HTTP 404
+status: HTTP 404
+
+### 11. Health after the test
+{"rooms":0,"service":"cammap-relay","version":"0.1.0"}
+
+HTTP 200
+
+### 12. No-storage proof, source level
+grep of the service source (*.go) for os.Create, os.WriteFile,
+os.OpenFile, WriteFile, ioutil, database/sql, os.Mkdir, os.Remove:
+NONE FOUND. The only os uses are os.Stdout (the log channel),
+os.Getenv (the PORT), and os.Exit. The container image is built
+FROM scratch with no data directory and no writable paths in the
+Dockerfile. After the room closed, its id and code returned 404
+on every route (step 10) and /health showed rooms back to 0.
